@@ -1,7 +1,10 @@
 #!/bin/bash
 # OpenPocketCine + gimbal framing presets: personal build setup for macOS.
 #
-# Usage:  ./setup.sh [TEAM_ID] [bundle-id-prefix]
+# Usage:  ./setup.sh [--free] [TEAM_ID] [bundle-id-prefix]
+#   --free            free Apple ID (Personal Team): also apply the free-signing patches, which drop
+#                     the Hotspot / Wi-Fi Information entitlements (Multiview on a Wi-Fi the device
+#                     is already on; no direct single-camera connection)
 #   TEAM_ID           optional: your Apple Developer Team ID (10 characters). Leave it out (or
 #                     pass "-") to pick the team in Xcode > Signing & Capabilities instead.
 #   bundle-id-prefix  optional, default com.personal.<mac user name>
@@ -18,6 +21,8 @@ OPC_REPO=https://github.com/erik-sutton95/OpenPocketCine.git
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-$HOME/OsmoPresetsBuild}
 
+FREE=""
+if [ "${1:-}" = "--free" ]; then FREE=1; shift; fi
 TEAM=${1:-}
 [ "$TEAM" = "-" ] && TEAM=""
 USER_SLUG=$(id -un | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
@@ -50,6 +55,11 @@ apply() { # repo-dir patch-file
 }
 apply "$WORK/OpenCine" "$HERE/patches/OpenCine-gimbal-presets.patch"
 apply "$WORK/OpenPocketCine" "$HERE/patches/OpenPocketCine-gimbal-presets.patch"
+if [ -n "$FREE" ]; then
+  apply "$WORK/OpenCine" "$HERE/patches/OpenCine-free-signing.patch"
+  apply "$WORK/OpenPocketCine" "$HERE/patches/OpenPocketCine-free-signing.patch"
+  echo "무료 계정 모드: iPad를 공유기 Wi-Fi에 설정 앱에서 먼저 연결한 뒤 Multiview를 쓰세요."
+fi
 
 # Your team and bundle IDs instead of the original developer's.
 perl -pi -e "s/DEVELOPMENT_TEAM: \"[A-Z0-9]*\"/DEVELOPMENT_TEAM: \"$TEAM\"/g; \

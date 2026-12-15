@@ -52,6 +52,28 @@ Xcode가 열리면 상단에서 **OpenPocketCine** 스킴과 연결된 기기를
 - 무료 계정으로 설치에 성공하더라도 앱이 **7일 뒤 만료**되므로 다시 ▶로 설치해야 합니다. 유료 계정은 1년입니다.
 - TestFlight 버전과 번들 ID가 다르므로 **두 앱이 따로 설치됩니다.**
 
+## 무료 Apple ID로 빌드하기 (`--free`)
+
+무료 계정(Personal Team)은 *Hotspot*과 *Access Wi-Fi Information* 권한을 쓸 수 없어서 그대로는 서명이 안 됩니다. 이때는 아래처럼 실행합니다.
+
+```bash
+./setup.sh --free
+```
+
+추가로 적용되는 패치는 다음과 같습니다.
+- 앱에서 위 두 권한을 뺍니다.
+- 앱이 Wi-Fi 접속을 시도했다가 거절당해도, **기기가 이미 연결돼 있는 Wi-Fi**를 그대로 씁니다.
+- 저장된 카메라가 없어도 첫 화면이 페어링 마법사 대신 **카메라 목록**(Multiview 버튼이 있는 화면)으로 열립니다.
+
+무료 모드에서 쓰는 방법:
+1. iPad **설정 → Wi-Fi**에서 공유기 Wi-Fi에 먼저 연결합니다.
+2. 앱의 카메라 목록 → **Multi-view** → **Wi-Fi** → 같은 공유기 이름(목록에 없으면 *Other network…*)과 비밀번호를 입력합니다.
+3. **Add camera**로 카메라를 추가합니다.
+
+제약:
+- 카메라 한 대를 직접 연결하는 기존 방식은 쓸 수 없습니다. 이 방식은 iPad가 카메라 자체 Wi-Fi로 옮겨 가야 합니다.
+- 7일마다 다시 설치해야 합니다.
+
 ## 주의 (꼭 읽어주세요)
 
 - 이 패치는 **클라우드 환경에서 작성했고, Mac에서 아직 컴파일해 보지 않았습니다.** 기존 코드의 API와 패턴을 그대로 따라 작성했지만, 첫 빌드에서 오류가 나면 Xcode의 오류 메시지를 보내주세요. 바로 고치겠습니다.
@@ -64,6 +86,7 @@ Xcode가 열리면 상단에서 **OpenPocketCine** 스킴과 연결된 기기를
 |---|---|
 | `patches/OpenCine-gimbal-presets.patch` | `DjiAppleGimbalControl`에 `presetPose()` / `moveToPreset(_:)` 추가 |
 | `patches/OpenPocketCine-gimbal-presets.patch` | `GimbalPresets.swift`(저장소 + 버튼 UI) 추가, 단일 Live View와 Multiview Live View에 연결 |
+| `patches/*-free-signing.patch` | 무료 계정용(`--free`): 권한 제거, 이미 연결된 Wi-Fi 사용, 첫 화면을 카메라 목록으로 |
 | `setup.sh` | 내려받기 → 패치 → 서명 정보 교체 → Xcode 프로젝트 생성 |
 
 원본 라이선스: OpenPocketCine, OpenCine 모두 Apache License 2.0. 이 패치는 개인 사용 목적이며, 원 프로젝트와 무관합니다.

@@ -1,0 +1,63 @@
+diff --git a/Sources/OpenCineAppKit/ShellModel.swift b/Sources/OpenCineAppKit/ShellModel.swift
+index 17ae4fa..05fe41a 100644
+--- a/Sources/OpenCineAppKit/ShellModel.swift
++++ b/Sources/OpenCineAppKit/ShellModel.swift
+@@ -62,7 +62,9 @@ public final class ShellModel {
+     public private(set) var pairing = false
+     /// The operator chose the cameras page with nothing saved (to watch a feed, say): an empty
+     /// list shows it instead of the pair page.
+-    public private(set) var camerasChosen = false
++    // Personal fork (free signing): start on the cameras page, where Multiview opens, even with
++    // nothing saved; the pairing wizard needs the camera's own Wi-Fi, which free signing cannot join.
++    public private(set) var camerasChosen = true
+     /// The app's scene is active. Starts active.
+     public private(set) var sceneActive = true
+     /// Called once per change of `sceneActive`.
+diff --git a/Sources/OpenCineApple/SharedWiFiPath.swift b/Sources/OpenCineApple/SharedWiFiPath.swift
+index a998d45..60b9446 100644
+--- a/Sources/OpenCineApple/SharedWiFiPath.swift
++++ b/Sources/OpenCineApple/SharedWiFiPath.swift
+@@ -55,7 +55,9 @@ public final class SharedWiFiPath: StationHostPath {
+                     ? NEHotspotConfiguration(ssid: ssid)
+                     : NEHotspotConfiguration(ssid: ssid, passphrase: network.password, isWEP: false)
+                 config.joinOnce = false
+-                try await withCheckedThrowingContinuation {
++                // Free signing (personal fork): no Hotspot entitlement, so iOS refuses the join.
++                // Use the Wi-Fi this device is already on; the check below still needs an address.
++                do { try await withCheckedThrowingContinuation {
+                     (continuation: CheckedContinuation<Void, Error>) in
+                     NEHotspotConfigurationManager.shared.apply(config) { error in
+                         if let error,
+@@ -67,7 +69,7 @@ public final class SharedWiFiPath: StationHostPath {
+                             continuation.resume()
+                         }
+                     }
+-                }
++                } } catch {}
+             }
+             // iOS applied the join. It names the network only with location permission (or for
+             // networks this app configured); an unnamed Wi-Fi address is accepted too.
+diff --git a/Sources/OpenCineDJIApple/DjiAppleSharedWiFiPath.swift b/Sources/OpenCineDJIApple/DjiAppleSharedWiFiPath.swift
+index fc9816e..4285c5e 100644
+--- a/Sources/OpenCineDJIApple/DjiAppleSharedWiFiPath.swift
++++ b/Sources/OpenCineDJIApple/DjiAppleSharedWiFiPath.swift
+@@ -40,7 +40,9 @@ public enum DjiAppleSharedWiFiPath {
+                 ? NEHotspotConfiguration(ssid: ssid)
+                 : NEHotspotConfiguration(ssid: ssid, passphrase: password, isWEP: false)
+             config.joinOnce = false
+-            try await withCheckedThrowingContinuation {
++            // Free signing (personal fork): no Hotspot entitlement, so iOS refuses the join.
++            // Use the Wi-Fi this device is already on; the check below still needs an address.
++            do { try await withCheckedThrowingContinuation {
+                 (continuation: CheckedContinuation<Void, Error>) in
+                 NEHotspotConfigurationManager.shared.apply(config) { error in
+                     if let error,
+@@ -52,7 +54,7 @@ public enum DjiAppleSharedWiFiPath {
+                         continuation.resume()
+                     }
+                 }
+-            }
++            } } catch {}
+         }
+         // iOS applied the join. It names the network only with location permission (or
+         // for networks this app configured); an unnamed Wi-Fi address is accepted too.
