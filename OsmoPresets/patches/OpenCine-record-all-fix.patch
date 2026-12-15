@@ -75,7 +75,7 @@ index 2b649d9..7bdadb5 100644
                  // re-renders only this button, not the whole stage.
                  let context = actions.recordContext(nil)
 diff --git a/Sources/OpenCineAppKitApple/MultiviewScreen.swift b/Sources/OpenCineAppKitApple/MultiviewScreen.swift
-index 61b2372..4e0497c 100644
+index 61b2372..d3ab6cf 100644
 --- a/Sources/OpenCineAppKitApple/MultiviewScreen.swift
 +++ b/Sources/OpenCineAppKitApple/MultiviewScreen.swift
 @@ -232,7 +232,14 @@
@@ -94,24 +94,47 @@ index 61b2372..4e0497c 100644
                      popupsClosed: closePopups,
                      toggleFalseColor: { coordinator.toggleFalseColor() }),
                  picture: { host.picture(slot: $0, fill: presentation.fill) },
-@@ -248,6 +255,22 @@
+@@ -248,6 +255,45 @@
                      openTimecodeJam: openTimecodeJam))
              .multiviewStageVisible(liveSlot == nil)
              .overlay { settingsPanel(viewport: viewport.size, safe: safe) }
-+            // Personal fork: the Record all outcome, which the stock stage never shows.
++            // Personal fork: an extra Record all button above everything on the stage (the stock
++            // lamp did not respond on two Pocket 3s), with the outcome note under it.
 +            .overlay(alignment: .top) {
-+                if liveSlot == nil, let note = coordinator.groupRecordingNote {
-+                    Text(note)
-+                        .font(.footnote.weight(.semibold)).foregroundStyle(.white)
-+                        .multilineTextAlignment(.center)
-+                        .padding(.horizontal, 14).padding(.vertical, 8)
-+                        .background(.black.opacity(0.75), in: Capsule())
-+                        .padding(.top, safe.top + 8).padding(.horizontal, 24)
-+                        .allowsHitTesting(false)
-+                        .task(id: note) {
-+                            try? await Task.sleep(for: .seconds(6))
-+                            if coordinator.groupRecordingNote == note { coordinator.groupRecordingNote = nil }
++                if liveSlot == nil, !showNetwork, adding == nil, settingsSlot == nil {
++                    VStack(spacing: 8) {
++                        let stopping = coordinator.anyRecording
++                        Button {
++                            Task { @MainActor in
++                                await coordinator.recordEach(stopping ? .stop : .start)
++                            }
++                        } label: {
++                            Label(
++                                stopping ? "전체 정지" : "전체 녹화",
++                                systemImage: stopping ? "stop.fill" : "record.circle")
++                                .font(.subheadline.weight(.bold)).foregroundStyle(.white)
++                                .padding(.horizontal, 16).padding(.vertical, 10)
++                                .background(stopping ? Color.red : Color.black.opacity(0.7), in: Capsule())
++                                .overlay(Capsule().stroke(.white.opacity(0.6), lineWidth: 1))
 +                        }
++                        .buttonStyle(.plain)
++                        .accessibilityIdentifier("personal.recordEach")
++                        if let note = coordinator.groupRecordingNote {
++                            Text(note)
++                                .font(.footnote.weight(.semibold)).foregroundStyle(.white)
++                                .multilineTextAlignment(.center)
++                                .padding(.horizontal, 14).padding(.vertical, 8)
++                                .background(.black.opacity(0.75), in: Capsule())
++                                .allowsHitTesting(false)
++                                .task(id: note) {
++                                    try? await Task.sleep(for: .seconds(6))
++                                    if coordinator.groupRecordingNote == note {
++                                        coordinator.groupRecordingNote = nil
++                                    }
++                                }
++                        }
++                    }
++                    .padding(.top, safe.top + 8).padding(.horizontal, 24)
 +                }
 +            }
          }
