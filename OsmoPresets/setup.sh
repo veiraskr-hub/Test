@@ -60,6 +60,8 @@ if [ -n "$FREE" ]; then
   apply "$WORK/OpenPocketCine" "$HERE/patches/OpenPocketCine-free-signing.patch"
   echo "무료 계정 모드: iPad를 공유기 Wi-Fi에 설정 앱에서 먼저 연결한 뒤 Multiview를 쓰세요."
 fi
+# Multiview Record all: press each camera's own record path (the group path did nothing on 2x Pocket 3).
+apply "$WORK/OpenCine" "$HERE/patches/OpenCine-record-all-fix.patch"
 
 # Your team and bundle IDs instead of the original developer's.
 perl -pi -e "s/DEVELOPMENT_TEAM: \"[A-Z0-9]*\"/DEVELOPMENT_TEAM: \"$TEAM\"/g; \

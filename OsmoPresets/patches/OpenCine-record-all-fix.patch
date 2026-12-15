@@ -1,0 +1,100 @@
+diff --git a/Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift b/Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift
+index 54b0b2e..918372d 100644
+--- a/Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift
++++ b/Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift
+@@ -278,3 +278,30 @@ extension MultiviewCoordinator {
+         ).withPower(readings.power)
+     }
+ }
++
++// MARK: - Record all through each tile's own path (personal fork)
++
++@available(macOS 14, *)
++extension MultiviewCoordinator {
++    /// Record all as one tile press per camera: each camera gets its own plan and confirmation,
++    /// the path a tile's own record button uses. On two Pocket 3s the strict group submission sent
++    /// nothing while each tile recorded fine. Only cameras whose own plan goes the group's way are
++    /// pressed, so Stop never starts an idle camera.
++    public func recordEach(_ direction: RecordDirection) async {
++        guard !busy, !closing, !groupRecordingBusy else { return }
++        let plans = memberSlots.map { recordPlan(slot: $0) }
++            .filter { $0.direction == direction && $0.isExecutable }
++        guard !plans.isEmpty else {
++            groupRecordingNote = RecordAll.changed
++            return
++        }
++        groupRecordingNote = RecordAll.progress(direction)
++        var runs: [Task<Void, Never>] = []
++        for plan in plans {
++            runs.append(Task { @MainActor [weak self] in await self?.record(plan, together: false) })
++        }
++        for run in runs { await run.value }
++        // Each tile carries its own outcome note; the tally follows the cameras' own reports.
++        groupRecordingNote = nil
++    }
++}
+diff --git a/Sources/OpenCineAppKit/MultiviewStageView.swift b/Sources/OpenCineAppKit/MultiviewStageView.swift
+index 2b649d9..8657867 100644
+--- a/Sources/OpenCineAppKit/MultiviewStageView.swift
++++ b/Sources/OpenCineAppKit/MultiviewStageView.swift
+@@ -1404,6 +1404,20 @@
+         }
+         @State private var pending: Approval?
+ 
++        /// What the operator approves: the direction and the cameras it commands. Routine
++        /// telemetry that rebuilds the plan no longer dismisses the confirmation (personal fork).
++        private struct ApprovalKey: Equatable {
++            let direction: RecordDirection
++            let entries: [MonitorEntryID]
++            let canConfirm: Bool
++        }
++
++        private func approvalKey(_ context: MultiviewRecordContext) -> ApprovalKey {
++            ApprovalKey(
++                direction: context.plan.direction,
++                entries: context.plan.targets.flatMap(\.entries), canConfirm: context.canConfirm)
++        }
++
+         public init(
+             confirmationEnabled: Bool, single: String? = nil,
+             context: @escaping () -> MultiviewRecordContext,
+@@ -1448,7 +1462,7 @@
+             } message: {
+                 Text(single ?? MultiviewRecordContext.groupNote)
+             }
+-            .onChange(of: now) { _, _ in retireApproval() }
++            .onChange(of: approvalKey(now)) { _, _ in retireApproval() }
+             .onChange(of: stageVisible) { _, visible in if !visible { retireApproval() } }
+             .onChange(of: scenePhase) { _, phase in if phase != .active { retireApproval() } }
+             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+@@ -1468,8 +1482,8 @@
+             Task { @MainActor in
+                 let current = context()
+                 guard stageVisible, approvalRevision == revision,
+-                    approved == current, current.canConfirm else { return }
+-                await record(approved.plan)
++                    approvalKey(approved) == approvalKey(current), current.canConfirm else { return }
++                await record(current.plan)
+             }
+         }
+     }
+diff --git a/Sources/OpenCineAppKitApple/MultiviewScreen.swift b/Sources/OpenCineAppKitApple/MultiviewScreen.swift
+index 61b2372..c357306 100644
+--- a/Sources/OpenCineAppKitApple/MultiviewScreen.swift
++++ b/Sources/OpenCineAppKitApple/MultiviewScreen.swift
+@@ -232,7 +232,14 @@
+                     toggleLUT: { coordinator.toggleLUT() },
+                     openSettings: { settingsSlot = $0 }, close: close,
+                     recordContext: coordinator.recordContext(slot:),
+-                    record: { plan, slot in await coordinator.record(plan, together: slot == nil) },
++                    record: { plan, slot in
++                        // Personal fork: Record all presses each camera's own record path.
++                        if slot == nil {
++                            await coordinator.recordEach(plan.direction)
++                        } else {
++                            await coordinator.record(plan, together: false)
++                        }
++                    },
+                     popupsClosed: closePopups,
+                     toggleFalseColor: { coordinator.toggleFalseColor() }),
+                 picture: { host.picture(slot: $0, fill: presentation.fill) },

@@ -74,6 +74,19 @@ Xcode가 열리면 상단에서 **OpenPocketCine** 스킴과 연결된 기기를
 - 카메라 한 대를 직접 연결하는 기존 방식은 쓸 수 없습니다. 이 방식은 iPad가 카메라 자체 Wi-Fi로 옮겨 가야 합니다.
 - 7일마다 다시 설치해야 합니다.
 
+## Multiview 동시 녹화 수정
+
+원본 앱에서 포켓 3 두 대를 Multiview에 띄우면, 각 타일의 녹화는 되는데 아래 공용 녹화 버튼은 반응이 없었습니다.
+이 패치는 공용 버튼을 누르면 **카메라마다 타일 녹화와 같은 경로로** 시작·중지 명령을 동시에 보냅니다.
+중지할 때는 녹화 중인 카메라만, 시작할 때는 대기 중인 카메라만 명령을 받습니다. 결과는 각 타일에 표시됩니다.
+
+이미 빌드해 둔 상태라면 Xcode 설정을 유지한 채 이 패치만 적용할 수 있습니다.
+
+```bash
+cd ~/Test && git pull
+git -C ~/OsmoPresetsBuild/OpenCine apply ~/Test/OsmoPresets/patches/OpenCine-record-all-fix.patch
+```
+
 ## 주의 (꼭 읽어주세요)
 
 - 이 패치는 **클라우드 환경에서 작성했고, Mac에서 아직 컴파일해 보지 않았습니다.** 기존 코드의 API와 패턴을 그대로 따라 작성했지만, 첫 빌드에서 오류가 나면 Xcode의 오류 메시지를 보내주세요. 바로 고치겠습니다.
@@ -87,6 +100,7 @@ Xcode가 열리면 상단에서 **OpenPocketCine** 스킴과 연결된 기기를
 | `patches/OpenCine-gimbal-presets.patch` | `DjiAppleGimbalControl`에 `presetPose()` / `moveToPreset(_:)` 추가 |
 | `patches/OpenPocketCine-gimbal-presets.patch` | `GimbalPresets.swift`(저장소 + 버튼 UI) 추가, 단일 Live View와 Multiview Live View에 연결 |
 | `patches/*-free-signing.patch` | 무료 계정용(`--free`): 권한 제거, 이미 연결된 Wi-Fi 사용, 첫 화면을 카메라 목록으로 |
+| `patches/OpenCine-record-all-fix.patch` | Multiview 동시 녹화 수정: 녹화 버튼이 카메라마다 타일 녹화와 같은 경로로 명령을 보내고, 확인 창이 사소한 상태 변화에 닫히지 않게 함 |
 | `setup.sh` | 내려받기 → 패치 → 서명 정보 교체 → Xcode 프로젝트 생성 |
 
 원본 라이선스: OpenPocketCine, OpenCine 모두 Apache License 2.0. 이 패치는 개인 사용 목적이며, 원 프로젝트와 무관합니다.
