@@ -1,0 +1,107 @@
+diff --git a/Sources/OpenCineDJIApple/DjiAppleGimbalControl.swift b/Sources/OpenCineDJIApple/DjiAppleGimbalControl.swift
+index 4a92653..0e52eab 100644
+--- a/Sources/OpenCineDJIApple/DjiAppleGimbalControl.swift
++++ b/Sources/OpenCineDJIApple/DjiAppleGimbalControl.swift
+@@ -114,6 +114,8 @@ import OpenCineMotion
+     private var modeFromAttitude = false
+     private var headTargetLog = HeadTargetLog()
+     private var nativeMoveToken: UInt64?
++    /// Second leg of a preset recall that pans 180 degrees or more (`moveToPreset`).
++    private var presetTask: Task<Void, Never>?
+ 
+     public init(
+         host: any DjiAppleGimbalHost,
+@@ -908,6 +910,93 @@ import OpenCineMotion
+     }
+ }
+ 
++// MARK: - Gimbal presets (personal fork)
++
++extension DjiAppleGimbalControl {
++    /// The time a preset recall asks the firmware for: short, so the move reads as a jump. The
++    /// gimbal still caps its own speed. Whole tenths between 0.3 and 2 seconds, as `0x04/0x14` needs.
++    public static func presetMoveDuration(from live: GimbalWaypoint, to target: GimbalWaypoint)
++        -> TimeInterval
++    {
++        let distance = max(abs(target.yawDeg - live.yawDeg), abs(target.pitchDeg - live.pitchDeg))
++        let seconds = min(2.0, max(0.3, distance / 150))
++        return (seconds * 10).rounded() / 10
++    }
++
++    /// The pose a preset saves: the live pan, tilt, native pitch and zoom, only while the reading
++    /// is fresh and inside the reach. `nil` (with a note) otherwise.
++    public func presetPose() -> GimbalWaypoint? {
++        guard let host, host.hasGimbal else { return nil }
++        guard let pose = freshWaypoint, pose.nativePitchDeg != nil, pose == pose.clamped() else {
++            host.controlNote = ControlHud.gimbalPoseNotReady
++            return nil
++        }
++        return pose
++    }
++
++    /// Preset recall: absolute `0x04/0x14` moves to a saved pose, sent like Double-tap Level.
++    /// A pan of 180 degrees or more goes in two legs, so the firmware's shortest arc never crosses
++    /// the missing pan sector. Zoom is the caller's. `false` when nothing was sent.
++    @discardableResult
++    public func moveToPreset(_ target: GimbalWaypoint) -> Bool {
++        guard let host, host.hasGimbal, !host.isLocked, host.isLivePhase,
++            host.gimbalControlSceneActive, !host.sessionRecovery.isRecovering,
++            !host.isBrowsingMedia, let link = host.gimbalLink, !link.isClosed
++        else { return false }
++        guard HeadTrackStop.drivenModes.contains(host.gimbalMode) else {
++            host.controlNote =
++                "Presets move the gimbal in \(GimbalMode.follow.label) or \(GimbalMode.tiltLocked.label) only"
++            return false
++        }
++        if host.gimbalMoveRunning { cancelProgrammedMove() }
++        presetTask?.cancel()
++        presetTask = nil
++        guard let live = freshWaypoint, target.nativePitchDeg != nil, target == target.clamped() else {
++            host.controlNote = ControlHud.gimbalPoseNotReady
++            return false
++        }
++        var first = target
++        let split = abs(target.yawDeg - live.yawDeg) >= 180
++        if split { first.yawDeg = (live.yawDeg + target.yawDeg) / 2 }
++        takeOver()
++        worldLevelSnap = nil
++        guard sendPresetLeg(first, live: live) else {
++            host.controlNote = "Couldn't reach this preset from here"
++            return false
++        }
++        guard split else { return true }
++        let wait = Self.presetMoveDuration(from: live, to: first) + 0.3
++        presetTask = Task { @MainActor [weak self] in
++            guard let self else { return }
++            do { try await self.sleep(.milliseconds(Int(wait * 1000))) } catch { return }
++            guard !Task.isCancelled, !self.stickHeld, let host = self.host,
++                !host.gimbalMoveRunning
++            else { return }
++            self.presetTask = nil
++            guard let pose = self.freshWaypoint, self.sendPresetLeg(target, live: pose) else {
++                host.controlNote = "Couldn't reach this preset from here"
++                return
++            }
++        }
++        return true
++    }
++
++    private func sendPresetLeg(_ target: GimbalWaypoint, live: GimbalWaypoint) -> Bool {
++        guard let host, let link = host.gimbalLink,
++            GimbalMoveEngine.canSendNativeTarget(from: live, to: target),
++            let frame = Commands.gimbalTimedTarget(
++                waypoint: target, live: live, nativePitch: lastNativePitchWire ?? .wrapped,
++                reference: live.nativePitchDeg,
++                duration: Self.presetMoveDuration(from: live, to: target))
++        else { return false }
++        let seq = link.send(frame)
++        host.gimbalLog(
++            "control: send Gimbal preset 0x04/0x14 seq=\(seq) yaw=\(String(format: "%.1f", target.yawDeg)) pitch=\(String(format: "%.1f", target.pitchDeg)) payload=\(Duml.hex(frame.payload))"
++        )
++        return true
++    }
++}
++
+ #if os(iOS)
+     extension DjiAppleDatalink: DjiAppleGimbalLink {}
+ #endif

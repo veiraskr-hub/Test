@@ -1,0 +1,71 @@
+#!/bin/bash
+# OpenPocketCine + gimbal framing presets: personal build setup for macOS.
+#
+# Usage:  ./setup.sh <TEAM_ID> [bundle-id-prefix]
+#   TEAM_ID           your Apple Developer Team ID (10 characters, Xcode > Settings > Accounts)
+#   bundle-id-prefix  optional, default com.personal.<mac user name>
+#
+# What it does:
+#   1. Clones OpenPocketCine at the tested commit, plus its OpenCine library at the pinned commit
+#   2. Applies the preset patches in ./patches
+#   3. Swaps the original developer's team and bundle IDs for yours
+#   4. Generates the Xcode project (xcodegen) and opens it
+set -euo pipefail
+
+OPC_COMMIT=8348c1cb91e1838e65ca0ee72199009c6f038b6a
+OPC_REPO=https://github.com/erik-sutton95/OpenPocketCine.git
+HERE=$(cd "$(dirname "$0")" && pwd)
+WORK=${WORK:-$HOME/OsmoPresetsBuild}
+
+TEAM=${1:-}
+if [ -z "$TEAM" ]; then
+  echo "사용법: ./setup.sh <TEAM_ID> [bundle-id-prefix]" >&2
+  echo "TEAM_ID는 Xcode > Settings > Accounts에서 본인 팀을 선택하면 보이는 10자리 ID입니다." >&2
+  exit 1
+fi
+USER_SLUG=$(id -un | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+PREFIX=${2:-com.personal.${USER_SLUG:-me}}
+
+command -v git >/dev/null || { echo "git이 필요합니다: xcode-select --install" >&2; exit 1; }
+if ! command -v xcodegen >/dev/null && [ -z "${SKIP_XCODEGEN:-}" ]; then
+  echo "xcodegen이 필요합니다: brew install xcodegen" >&2
+  exit 1
+fi
+
+mkdir -p "$WORK"
+cd "$WORK"
+if [ ! -d OpenPocketCine/.git ]; then
+  git clone -q "$OPC_REPO" OpenPocketCine
+fi
+cd OpenPocketCine
+git fetch -q origin "$OPC_COMMIT" 2>/dev/null || true
+git -c advice.detachedHead=false checkout -q "$OPC_COMMIT"
+echo "OpenPocketCine $OPC_COMMIT"
+sh scripts/checkout-opencine.sh
+
+apply() { # repo-dir patch-file
+  if git -C "$1" apply --reverse --check "$2" 2>/dev/null; then
+    echo "이미 적용됨: $(basename "$2")"
+  else
+    git -C "$1" apply "$2"
+    echo "적용: $(basename "$2")"
+  fi
+}
+apply "$WORK/OpenCine" "$HERE/patches/OpenCine-gimbal-presets.patch"
+apply "$WORK/OpenPocketCine" "$HERE/patches/OpenPocketCine-gimbal-presets.patch"
+
+# Your team and bundle IDs instead of the original developer's.
+perl -pi -e "s/DEVELOPMENT_TEAM: \"[A-Z0-9]+\"/DEVELOPMENT_TEAM: \"$TEAM\"/g; \
+  s/com\.opencapture\.openpocketcine/$PREFIX.openpocketcine/g; \
+  s/bundleIdPrefix: com\.opencapture/bundleIdPrefix: $PREFIX/" ios/project.yml
+echo "팀: $TEAM, 번들 ID: $PREFIX.openpocketcine"
+
+if [ -n "${SKIP_XCODEGEN:-}" ]; then
+  echo "SKIP_XCODEGEN: 프로젝트 생성 생략"
+  exit 0
+fi
+cd ios
+xcodegen generate
+echo
+echo "완료. Xcode가 열리면 상단에서 OpenPocketCine 스킴과 연결된 iPhone/iPad를 고르고 ▶ 를 누르세요."
+open OpenPocketCine.xcodeproj

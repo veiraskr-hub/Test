@@ -1,0 +1,243 @@
+diff --git a/ios/OpenPocketCine/AppRoot.swift b/ios/OpenPocketCine/AppRoot.swift
+index b009f73..8e0d728 100644
+--- a/ios/OpenPocketCine/AppRoot.swift
++++ b/ios/OpenPocketCine/AppRoot.swift
+@@ -1137,7 +1137,7 @@ struct LinkExperience: View {
+             pairingFlow: model.pairingFlow(),
+             coverPresentation: .shell
+         ) { _ in
+-            LiveViewScreen()
++            PresetLiveViewScreen()
+         } page: { cover in
+             ShellCoverPage(cover: cover)
+         }
+diff --git a/ios/OpenPocketCine/GimbalPresets.swift b/ios/OpenPocketCine/GimbalPresets.swift
+new file mode 100644
+index 0000000..467894f
+--- /dev/null
++++ b/ios/OpenPocketCine/GimbalPresets.swift
+@@ -0,0 +1,211 @@
++import Foundation
++import Observation
++import OpenCineCameraVocabulary
++import OpenCineDJIApple
++import OpenCineMotion
++import SwiftUI
++import UIKit
++
++// MARK: - Gimbal framing presets (personal fork)
++//
++// Three framing presets per camera: gimbal pan/tilt plus zoom. Long-press a number to save the
++// current framing; tap it to jump there. Presets are stored on this device per camera name
++// (for example "OsmoPocket3-4DE1"), so each Pocket keeps its own three.
++
++/// One saved framing: gimbal pan, tilt and the camera's own native pitch, plus zoom.
++struct GimbalPreset: Codable, Equatable {
++    var yawDeg: Double
++    var pitchDeg: Double
++    var nativePitchDeg: Double
++    var zoom: Double
++
++    init?(_ pose: GimbalWaypoint) {
++        guard let native = pose.nativePitchDeg, pose.yawDeg.isFinite, pose.pitchDeg.isFinite,
++            native.isFinite
++        else { return nil }
++        yawDeg = pose.yawDeg
++        pitchDeg = pose.pitchDeg
++        nativePitchDeg = native
++        zoom = pose.zoom.isFinite ? pose.zoom : 1
++    }
++
++    var waypoint: GimbalWaypoint {
++        GimbalWaypoint(yawDeg: yawDeg, pitchDeg: pitchDeg, zoom: zoom, nativePitchDeg: nativePitchDeg)
++    }
++}
++
++/// Presets on this device, keyed by camera name. Saved to UserDefaults as JSON.
++@MainActor
++@Observable
++final class GimbalPresetStore {
++    static let shared = GimbalPresetStore()
++    static let slotCount = 3
++    private static let defaultsKey = "personal.gimbalPresets.v1"
++
++    private var presets: [String: [GimbalPreset?]]
++
++    private init() {
++        if let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
++            let decoded = try? JSONDecoder().decode([String: [GimbalPreset?]].self, from: data)
++        {
++            presets = decoded
++        } else {
++            presets = [:]
++        }
++    }
++
++    func preset(camera: String, slot: Int) -> GimbalPreset? {
++        guard let row = presets[camera], row.indices.contains(slot) else { return nil }
++        return row[slot]
++    }
++
++    func save(_ preset: GimbalPreset, camera: String, slot: Int) {
++        guard (0..<Self.slotCount).contains(slot) else { return }
++        var row = presets[camera] ?? []
++        while row.count < Self.slotCount { row.append(nil) }
++        row[slot] = preset
++        presets[camera] = row
++        persist()
++    }
++
++    func clear(camera: String, slot: Int) {
++        guard var row = presets[camera], row.indices.contains(slot) else { return }
++        row[slot] = nil
++        presets[camera] = row
++        persist()
++    }
++
++    private func persist() {
++        guard let data = try? JSONEncoder().encode(presets) else { return }
++        UserDefaults.standard.set(data, forKey: Self.defaultsKey)
++    }
++}
++
++extension AppModel {
++    /// The camera the presets belong to: its Bluetooth name, stable across connections.
++    var presetCameraKey: String? { session.connectedCamera?.name }
++
++    /// Saves the live framing into `slot`. `false` while the gimbal pose is not readable.
++    func saveGimbalPreset(_ slot: Int) -> Bool {
++        guard let camera = presetCameraKey, let pose = session.gimbal.presetPose(),
++            let preset = GimbalPreset(pose)
++        else { return false }
++        GimbalPresetStore.shared.save(preset, camera: camera, slot: slot)
++        return true
++    }
++
++    /// Jumps to `slot`: zoom first (it would cancel a running take), then the gimbal.
++    func recallGimbalPreset(_ slot: Int) -> Bool {
++        guard let camera = presetCameraKey,
++            let preset = GimbalPresetStore.shared.preset(camera: camera, slot: slot)
++        else { return false }
++        if abs(preset.zoom - session.zoomReadout) >= 0.05 {
++            if CamFov.chipWrite(forJump: preset.zoom) != nil {
++                session.setZoom(preset.zoom)
++            } else {
++                session.setZoomSlider(preset.zoom)
++            }
++        }
++        return session.gimbal.moveToPreset(preset.waypoint)
++    }
++}
++
++/// Live View plus the preset buttons. Used for a single camera and for a camera opened from
++/// Multiview (double-tap a tile).
++@MainActor
++struct PresetLiveViewScreen: View {
++    var body: some View {
++        LiveViewScreen()
++            .overlay(alignment: .leading) { GimbalPresetBar() }
++    }
++}
++
++/// Three round buttons on the left edge. Tap: go to the preset. Long-press: save it.
++@MainActor
++struct GimbalPresetBar: View {
++    @Environment(AppModel.self) private var model
++    @State private var flash: String?
++    @State private var flashTask: Task<Void, Never>?
++    @State private var savedTick = 0
++
++    var body: some View {
++        if let camera = model.presetCameraKey, model.session.hasGimbal {
++            HStack(alignment: .center, spacing: 8) {
++                VStack(spacing: 10) {
++                    ForEach(0..<GimbalPresetStore.slotCount, id: \.self) { slot in
++                        presetButton(slot, camera: camera)
++                    }
++                }
++                .padding(6)
++                .background(Color.black.opacity(0.35), in: Capsule())
++                if let flash {
++                    Text(flash)
++                        .font(.system(size: 13, weight: .semibold))
++                        .foregroundStyle(.white)
++                        .padding(.horizontal, 10).padding(.vertical, 6)
++                        .background(Color.black.opacity(0.6), in: Capsule())
++                        .transition(.opacity)
++                }
++            }
++            .padding(.leading, Self.leadingInset + 8)
++            .sensoryFeedback(.success, trigger: savedTick)
++            .animation(.easeInOut(duration: 0.15), value: flash)
++        }
++    }
++
++    private func presetButton(_ slot: Int, camera: String) -> some View {
++        let saved = GimbalPresetStore.shared.preset(camera: camera, slot: slot) != nil
++        return Text("\(slot + 1)")
++            .font(.system(size: 17, weight: .bold, design: .rounded))
++            .foregroundStyle(saved ? Color.white : Color.white.opacity(0.4))
++            .frame(width: 44, height: 44)
++            .background(Circle().fill(saved ? Color.orange.opacity(0.75) : Color.black.opacity(0.35)))
++            .overlay(Circle().stroke(Color.white.opacity(saved ? 0.7 : 0.3), lineWidth: 1))
++            .contentShape(Circle())
++            .onTapGesture { recall(slot, saved: saved) }
++            .onLongPressGesture(minimumDuration: 0.6) { save(slot) }
++            .accessibilityElement()
++            .accessibilityLabel("Preset \(slot + 1)")
++            .accessibilityHint(saved ? "Tap to move. Touch and hold to save again." : "Touch and hold to save")
++            .accessibilityAddTraits(.isButton)
++    }
++
++    private func recall(_ slot: Int, saved: Bool) {
++        guard saved else {
++            show("길게 눌러 \(slot + 1)번에 현재 구도 저장")
++            return
++        }
++        if model.recallGimbalPreset(slot) {
++            show("\(slot + 1)번 구도로 이동")
++        } else {
++            show(model.session.controlNote ?? "지금은 이동할 수 없어요")
++        }
++    }
++
++    private func save(_ slot: Int) {
++        if model.saveGimbalPreset(slot) {
++            savedTick &+= 1
++            show("\(slot + 1)번에 현재 구도 저장")
++        } else {
++            show("짐벌을 잠시 멈춘 뒤 다시 길게 누르세요")
++        }
++    }
++
++    private func show(_ text: String) {
++        flash = text
++        flashTask?.cancel()
++        flashTask = Task { @MainActor in
++            try? await Task.sleep(for: .seconds(1.6))
++            guard !Task.isCancelled else { return }
++            flash = nil
++        }
++    }
++
++    /// Keeps the buttons clear of the notch or Dynamic Island in landscape.
++    private static var leadingInset: CGFloat {
++        let window = UIApplication.shared.connectedScenes
++            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
++            .first
++        return window?.safeAreaInsets.left ?? 0
++    }
++}
+diff --git a/ios/OpenPocketCine/MultiviewView.swift b/ios/OpenPocketCine/MultiviewView.swift
+index dfc2fcc..cbce3c8 100644
+--- a/ios/OpenPocketCine/MultiviewView.swift
++++ b/ios/OpenPocketCine/MultiviewView.swift
+@@ -140,7 +140,7 @@ extension MultiviewSession: MultiviewScreenHost {
+ 
+     @ViewBuilder func liveView(slot: Int, exit: @escaping () -> Void) -> some View {
+         if let model = tiles[slot].liveModel {
+-            LiveViewScreen().environment(model)
++            PresetLiveViewScreen().environment(model)
+                 .onAppear {
+                     model.multiviewExit = {
+                         model.shell.close()
