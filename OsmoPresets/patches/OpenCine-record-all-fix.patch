@@ -1,8 +1,8 @@
 diff --git a/Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift b/Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift
-index 54b0b2e..918372d 100644
+index 54b0b2e..4364738 100644
 --- a/Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift
 +++ b/Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift
-@@ -278,3 +278,30 @@ extension MultiviewCoordinator {
+@@ -278,3 +278,50 @@ extension MultiviewCoordinator {
          ).withPower(readings.power)
      }
  }
@@ -11,75 +11,71 @@ index 54b0b2e..918372d 100644
 +
 +@available(macOS 14, *)
 +extension MultiviewCoordinator {
-+    /// Record all as one tile press per camera: each camera gets its own plan and confirmation,
-+    /// the path a tile's own record button uses. On two Pocket 3s the strict group submission sent
-+    /// nothing while each tile recorded fine. Only cameras whose own plan goes the group's way are
-+    /// pressed, so Stop never starts an idle camera.
++    /// Record all as one tile press per camera, the path a tile's own record button uses (on two
++    /// Pocket 3s the group submission did nothing while each tile recorded). Start presses only
++    /// idle cameras, Stop only recording ones. Every press leaves a visible note, so a refusal is
++    /// never silent.
 +    public func recordEach(_ direction: RecordDirection) async {
-+        guard !busy, !closing, !groupRecordingBusy else { return }
-+        let plans = memberSlots.map { recordPlan(slot: $0) }
-+            .filter { $0.direction == direction && $0.isExecutable }
-+        guard !plans.isEmpty else {
-+            groupRecordingNote = RecordAll.changed
++        guard !closing else { return }
++        if busy || groupRecordingBusy {
++            groupRecordingNote = "녹화 버튼: 다른 작업 진행 중 · 잠시 후 다시"
 +            return
 +        }
-+        groupRecordingNote = RecordAll.progress(direction)
++        let slots = memberSlots
++        guard !slots.isEmpty else {
++            groupRecordingNote = "녹화 버튼: 연결된 카메라 없음"
++            return
++        }
++        var plans: [RecordPlan] = []
++        var refused: [String] = []
++        for slot in slots {
++            let context = recordContext(slot: slot)
++            if context.plan.direction == direction, context.plan.isExecutable {
++                plans.append(context.plan)
++            } else if context.plan.direction == direction {
++                refused.append("카메라 \(slot + 1): \(context.refusal ?? "명령 불가")")
++            }
++        }
++        guard !plans.isEmpty else {
++            groupRecordingNote =
++                refused.isEmpty
++                ? "녹화 버튼: 보낼 카메라 없음 (이미 \(direction == .start ? "녹화 중" : "정지"))"
++                : refused.joined(separator: " · ")
++            return
++        }
++        groupRecordingNote =
++            "\(direction == .start ? "녹화 시작" : "녹화 정지") 명령: \(plans.count)대"
++            + (refused.isEmpty ? "" : " · " + refused.joined(separator: " · "))
 +        var runs: [Task<Void, Never>] = []
 +        for plan in plans {
 +            runs.append(Task { @MainActor [weak self] in await self?.record(plan, together: false) })
 +        }
 +        for run in runs { await run.value }
-+        // Each tile carries its own outcome note; the tally follows the cameras' own reports.
-+        groupRecordingNote = nil
 +    }
 +}
 diff --git a/Sources/OpenCineAppKit/MultiviewStageView.swift b/Sources/OpenCineAppKit/MultiviewStageView.swift
-index 2b649d9..8657867 100644
+index 2b649d9..7bdadb5 100644
 --- a/Sources/OpenCineAppKit/MultiviewStageView.swift
 +++ b/Sources/OpenCineAppKit/MultiviewStageView.swift
-@@ -1404,6 +1404,20 @@
+@@ -663,10 +663,12 @@
          }
-         @State private var pending: Approval?
  
-+        /// What the operator approves: the direction and the cameras it commands. Routine
-+        /// telemetry that rebuilds the plan no longer dismisses the confirmation (personal fork).
-+        private struct ApprovalKey: Equatable {
-+            let direction: RecordDirection
-+            let entries: [MonitorEntryID]
-+            let canConfirm: Bool
-+        }
-+
-+        private func approvalKey(_ context: MultiviewRecordContext) -> ApprovalKey {
-+            ApprovalKey(
-+                direction: context.plan.direction,
-+                entries: context.plan.targets.flatMap(\.entries), canConfirm: context.canConfirm)
-+        }
-+
-         public init(
-             confirmationEnabled: Bool, single: String? = nil,
-             context: @escaping () -> MultiviewRecordContext,
-@@ -1448,7 +1462,7 @@
-             } message: {
-                 Text(single ?? MultiviewRecordContext.groupNote)
-             }
--            .onChange(of: now) { _, _ in retireApproval() }
-+            .onChange(of: approvalKey(now)) { _, _ in retireApproval() }
-             .onChange(of: stageVisible) { _, visible in if !visible { retireApproval() } }
-             .onChange(of: scenePhase) { _, phase in if phase != .active { retireApproval() } }
-             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-@@ -1468,8 +1482,8 @@
-             Task { @MainActor in
-                 let current = context()
-                 guard stageVisible, approvalRevision == revision,
--                    approved == current, current.canConfirm else { return }
--                await record(approved.plan)
-+                    approvalKey(approved) == approvalKey(current), current.canConfirm else { return }
-+                await record(current.plan)
-             }
-         }
-     }
+         private func recordAll(diameter: CGFloat) -> some View {
+-            MultiviewRecordAction(
+-                confirmationEnabled: confirmsRecord, context: { actions.recordContext(nil) },
+-                record: { await actions.record($0, nil) }
+-            ) {
++            // Personal fork: a plain button straight to each camera's record path. The confirmed
++            // group action did nothing on two Pocket 3s; the outcome shows as a note on top.
++            Button {
++                let plan = actions.recordContext(nil).plan
++                Task { @MainActor in await actions.record(plan, nil) }
++            } label: {
+                 // Read inside the action's label so plan-building (every camera's state)
+                 // re-renders only this button, not the whole stage.
+                 let context = actions.recordContext(nil)
 diff --git a/Sources/OpenCineAppKitApple/MultiviewScreen.swift b/Sources/OpenCineAppKitApple/MultiviewScreen.swift
-index 61b2372..c357306 100644
+index 61b2372..4e0497c 100644
 --- a/Sources/OpenCineAppKitApple/MultiviewScreen.swift
 +++ b/Sources/OpenCineAppKitApple/MultiviewScreen.swift
 @@ -232,7 +232,14 @@
@@ -98,3 +94,26 @@ index 61b2372..c357306 100644
                      popupsClosed: closePopups,
                      toggleFalseColor: { coordinator.toggleFalseColor() }),
                  picture: { host.picture(slot: $0, fill: presentation.fill) },
+@@ -248,6 +255,22 @@
+                     openTimecodeJam: openTimecodeJam))
+             .multiviewStageVisible(liveSlot == nil)
+             .overlay { settingsPanel(viewport: viewport.size, safe: safe) }
++            // Personal fork: the Record all outcome, which the stock stage never shows.
++            .overlay(alignment: .top) {
++                if liveSlot == nil, let note = coordinator.groupRecordingNote {
++                    Text(note)
++                        .font(.footnote.weight(.semibold)).foregroundStyle(.white)
++                        .multilineTextAlignment(.center)
++                        .padding(.horizontal, 14).padding(.vertical, 8)
++                        .background(.black.opacity(0.75), in: Capsule())
++                        .padding(.top, safe.top + 8).padding(.horizontal, 24)
++                        .allowsHitTesting(false)
++                        .task(id: note) {
++                            try? await Task.sleep(for: .seconds(6))
++                            if coordinator.groupRecordingNote == note { coordinator.groupRecordingNote = nil }
++                        }
++                }
++            }
+         }
+ 
+         /// The TC tool's action: opens the Timecode Jam panel; nil while the app jams no camera.

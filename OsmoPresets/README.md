@@ -78,13 +78,16 @@ Xcode가 열리면 상단에서 **OpenPocketCine** 스킴과 연결된 기기를
 
 원본 앱에서 포켓 3 두 대를 Multiview에 띄우면, 각 타일의 녹화는 되는데 아래 공용 녹화 버튼은 반응이 없었습니다.
 이 패치는 공용 버튼을 누르면 **카메라마다 타일 녹화와 같은 경로로** 시작·중지 명령을 동시에 보냅니다.
-중지할 때는 녹화 중인 카메라만, 시작할 때는 대기 중인 카메라만 명령을 받습니다. 결과는 각 타일에 표시됩니다.
+중지할 때는 녹화 중인 카메라만, 시작할 때는 대기 중인 카메라만 명령을 받습니다. 확인 창 없이 바로 보내고,
+누를 때마다 화면 위쪽에 결과 메시지(보낸 대수, 또는 카메라별 거절 이유)가 6초간 표시됩니다.
 
 이미 빌드해 둔 상태라면 Xcode 설정을 유지한 채 이 패치만 적용할 수 있습니다.
 
 ```bash
 cd ~/Test && git pull
-git -C ~/OsmoPresetsBuild/OpenCine apply ~/Test/OsmoPresets/patches/OpenCine-record-all-fix.patch
+cd ~/OsmoPresetsBuild/OpenCine
+git checkout -- Sources/OpenCineAppKit/MultiviewCoordinator+Record.swift Sources/OpenCineAppKit/MultiviewStageView.swift Sources/OpenCineAppKitApple/MultiviewScreen.swift
+git apply ~/Test/OsmoPresets/patches/OpenCine-record-all-fix.patch
 ```
 
 ## 주의 (꼭 읽어주세요)
