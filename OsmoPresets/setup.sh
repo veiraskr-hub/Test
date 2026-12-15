@@ -65,6 +65,8 @@ fi
 perl -pi -e "s/DEVELOPMENT_TEAM: \"[A-Z0-9]*\"/DEVELOPMENT_TEAM: \"$TEAM\"/g; \
   s/com\.opencapture\.openpocketcine/$PREFIX.openpocketcine/g; \
   s/bundleIdPrefix: com\.opencapture/bundleIdPrefix: $PREFIX/" ios/project.yml
+# The watch app names its iPhone app by bundle ID too.
+perl -pi -e "s/com\.opencapture\.openpocketcine/$PREFIX.openpocketcine/g" ios/OpenPocketCineWatch/Info.plist
 echo "팀: ${TEAM:-(Xcode에서 선택)}, 번들 ID: $PREFIX.openpocketcine"
 
 if [ -n "${SKIP_XCODEGEN:-}" ]; then
