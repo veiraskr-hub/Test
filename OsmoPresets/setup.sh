@@ -1,8 +1,9 @@
 #!/bin/bash
 # OpenPocketCine + gimbal framing presets: personal build setup for macOS.
 #
-# Usage:  ./setup.sh <TEAM_ID> [bundle-id-prefix]
-#   TEAM_ID           your Apple Developer Team ID (10 characters, Xcode > Settings > Accounts)
+# Usage:  ./setup.sh [TEAM_ID] [bundle-id-prefix]
+#   TEAM_ID           optional: your Apple Developer Team ID (10 characters). Leave it out (or
+#                     pass "-") to pick the team in Xcode > Signing & Capabilities instead.
 #   bundle-id-prefix  optional, default com.personal.<mac user name>
 #
 # What it does:
@@ -18,11 +19,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-$HOME/OsmoPresetsBuild}
 
 TEAM=${1:-}
-if [ -z "$TEAM" ]; then
-  echo "사용법: ./setup.sh <TEAM_ID> [bundle-id-prefix]" >&2
-  echo "TEAM_ID는 Xcode > Settings > Accounts에서 본인 팀을 선택하면 보이는 10자리 ID입니다." >&2
-  exit 1
-fi
+[ "$TEAM" = "-" ] && TEAM=""
 USER_SLUG=$(id -un | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
 PREFIX=${2:-com.personal.${USER_SLUG:-me}}
 
@@ -55,10 +52,10 @@ apply "$WORK/OpenCine" "$HERE/patches/OpenCine-gimbal-presets.patch"
 apply "$WORK/OpenPocketCine" "$HERE/patches/OpenPocketCine-gimbal-presets.patch"
 
 # Your team and bundle IDs instead of the original developer's.
-perl -pi -e "s/DEVELOPMENT_TEAM: \"[A-Z0-9]+\"/DEVELOPMENT_TEAM: \"$TEAM\"/g; \
+perl -pi -e "s/DEVELOPMENT_TEAM: \"[A-Z0-9]*\"/DEVELOPMENT_TEAM: \"$TEAM\"/g; \
   s/com\.opencapture\.openpocketcine/$PREFIX.openpocketcine/g; \
   s/bundleIdPrefix: com\.opencapture/bundleIdPrefix: $PREFIX/" ios/project.yml
-echo "팀: $TEAM, 번들 ID: $PREFIX.openpocketcine"
+echo "팀: ${TEAM:-(Xcode에서 선택)}, 번들 ID: $PREFIX.openpocketcine"
 
 if [ -n "${SKIP_XCODEGEN:-}" ]; then
   echo "SKIP_XCODEGEN: 프로젝트 생성 생략"
@@ -67,5 +64,8 @@ fi
 cd ios
 xcodegen generate
 echo
+if [ -z "$TEAM" ]; then
+  echo "Xcode에서 OpenPocketCine 타깃과 OpenPocketCineWatch 타깃의 Signing & Capabilities > Team 을 본인 계정으로 고르세요."
+fi
 echo "완료. Xcode가 열리면 상단에서 OpenPocketCine 스킴과 연결된 iPhone/iPad를 고르고 ▶ 를 누르세요."
 open OpenPocketCine.xcodeproj

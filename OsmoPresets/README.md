@@ -32,8 +32,10 @@
 ```bash
 git clone -b claude/serene-feynman-gcwtov https://github.com/veiraskr-hub/Test.git
 cd Test/OsmoPresets
-./setup.sh <TEAM_ID>
+./setup.sh
 ```
+
+팀 ID를 알면 `./setup.sh <TEAM_ID>`로 넘겨도 됩니다. 넘기지 않으면 Xcode에서 **OpenPocketCine**와 **OpenPocketCineWatch** 타깃의 *Signing & Capabilities → Team*을 본인 계정으로 고르면 됩니다.
 
 스크립트가 하는 일은 다음과 같습니다.
 
